@@ -1,4 +1,5 @@
 from flask import Flask, request, render_template, jsonify
+from flask_cors import CORS
 import torch, warnings
 warnings.filterwarnings('ignore')
 from torchvision import transforms
@@ -16,18 +17,19 @@ else:
     device = torch.device('cpu')
 
 app = Flask(__name__)
+CORS(app)
 
 # Load trained model
-model = torch.load('brain_tumor_mobilenet_classifier.pt',map_location=device)
+model = torch.load('brain_tumor_mobilenet_classifier.pt', map_location=device, weights_only=False)
 model.eval()  # Set model to evaluation mode
 
-labels_dict = {'glioma_tumor': 0, 'meningioma_tumor': 1, 'no_tumor': 2, 'pituitary_tumor': 3}
+labels_dict = {'brain_glioma': 0, 'brain_menin': 1, 'brain_tumor': 2}
 labels_dict = {v: k for k, v in labels_dict.items()}
 
 # Define image preprocessing transformations
 img_transforms = transforms.Compose([
-    transforms.Resize((128,128)),
-    transforms.CenterCrop((128,128)),
+    transforms.Resize((224,224)),
+    transforms.CenterCrop((224,224)),
     transforms.ToTensor(),
     transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])  # Normalize image to match model's input requirements
 ])
@@ -54,11 +56,24 @@ def predict():
             # Make prediction using the trained model
             with torch.no_grad():
                 output = model(transformed_img)
+                probs = torch.nn.functional.softmax(output, dim=1)[0]
                 prediction = torch.max(output,1)[1]
                 predicted_label = labels_dict[prediction.item()]
+                confidence = probs[prediction.item()].item()
+                
+                # Format all probabilities
+                all_probs = {
+                    str(' '.join(str(labels_dict[i]).split('_'))).title(): round(probs[i].item() * 100, 2)
+                    for i in range(len(labels_dict))
+                }
 
             predicted_label = str(' '.join(str(predicted_label).split('_'))).title()
-            return render_template('index.html',prediction=predicted_label)
+            return jsonify({
+                'prediction': predicted_label, 
+                'confidence': round(confidence * 100, 2),
+                'all_probabilities': all_probs,
+                'success': True
+            })
         except Exception as e:
             return jsonify({'error': str(e)}), 500
 
